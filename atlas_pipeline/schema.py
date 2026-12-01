@@ -40,7 +40,9 @@ FigureClass = Literal["VECTOR_PLOT", "RASTER_IMAGE", "MIXED_VECTOR_RASTER"]
 SpeciesRelation = Literal["target", "same_protein_other_construct", "homolog", "unknown"]
 SameAsDeposit = Literal["yes", "no", "unclear"]
 MeasuredEntity = Literal["conformational_exchange", "oligomer_or_association", "other", "unknown"]
-QualitativeCategory = Literal["dynamic_region", "alternate_state", "cryptic_pocket", "no_dynamics_in_window", "artefact_suspected"]
+QualitativeCategory = Literal[
+    "dynamic_region", "alternate_state", "state_population", "cryptic_pocket", "no_dynamics_in_window", "artefact_suspected"
+]
 EvidenceLevel = Literal["experimental", "author_interpretation", "simulation_or_prediction"]
 SlotState = Literal["matched", "incompatible", "unknown"]
 ComparisonStatus = Literal[
@@ -124,15 +126,23 @@ _alias("temperature", "K", None, "k", "kelvin")
 _alias("temperature", "°C", None, "°c", "degc", "c")
 _alias("energy", "kcal/mol", 4.184, "kcal/mol", "kcalmol-1", "kcal.mol-1")
 _alias("energy", "kJ/mol", 1.0, "kj/mol", "kjmol-1")
-_alias("length", "Å", 1.0, "å", "angstrom")
+_alias("length", "Å", 1.0, "å", "angstrom", "a")
 _alias("length", "nm", 10.0, "nm")
+_alias("concentration", "M", 1.0, "m", "mol/l", "moll-1")
+_alias("concentration", "mM", 1e-3, "mm", "mmol/l")
+_alias("concentration", "uM", 1e-6, "um", "umol/l")
+_alias("concentration", "nM", 1e-9, "nm_conc", "nmol/l")
+_alias("concentration", "pM", 1e-12, "pm", "pmol/l")
 
 
 def _compact_unit(raw: str | None) -> str:
     s = unicodedata.normalize("NFKC", str(raw or "")).strip()
     s = normalize_minus(s).replace("µ", "u").replace("μ", "u").replace("·", ".")
     s = re.sub(r"\(.*?\)\s*$", "", s).strip()  # trailing notes such as "ms (column header unit)"
-    s = re.sub(r"\s+", "", s).lower()
+    s = re.sub(r"\s+", "", s)
+    if re.search(r"(?:^|\d)nM$", s):
+        return "nm_conc"
+    s = s.lower()
     s = s.replace("^(-1)", "^-1")
     if not s.startswith(("1/", "10^")):
         s = re.sub(r"^[+-]?\d+(?:\.\d+)?", "", s)  # "600 MHz", "50.7 MHz": a printed field strength, keep its unit
@@ -165,23 +175,39 @@ def unit_scale_factor(raw: str | None) -> tuple[str, float] | None:
 QUANTITY_ALIASES = {
     "r1": "r1", "r2": "r2", "r2eff": "r2", "r_2": "r2", "r_1": "r1", "r1rho": "r1rho", "r1p": "r1rho",
     "rex": "rex", "r_ex": "rex", "kex": "kex", "k_ex": "kex", "kab": "kab", "k_ab": "kab", "kba": "kba", "k_ba": "kba",
-    "k12": "kab", "k21": "kba", "kopen": "kopen", "kclose": "kclose", "kct": "kct",
+    "k12": "kab", "k21": "kba", "kopen": "kopen", "kclose": "kclose", "kct": "kct", "koff": "koff", "kon": "kon",
     "t1": "t1", "t2": "t2", "t1rho": "t1rho", "tauex": "tau_ex", "tau_ex": "tau_ex", "taue": "tau_e", "tau_e": "tau_e",
     "taum": "tau_m", "tau_m": "tau_m", "tauc": "tau_c", "tau_c": "tau_c", "taus": "tau_s", "tau_s": "tau_s",
+    "taua": "tau_a", "tau_a": "tau_a", "taub": "tau_b", "tau_b": "tau_b", "lifetime": "tau_ex",
     "noe": "noe", "hetnoe": "noe", "1h15nnoe": "noe", "s2": "s2", "s2f": "s2f", "s2s": "s2s", "s2axis": "s2axis",
+    "r2r1": "r2_r1", "r2/r1": "r2_r1", "r2_r1": "r2_r1",
     "pb": "pb", "p_b": "pb", "pa": "pa", "p_a": "pa", "pi": "pi", "p_i": "pi", "population": "population",
+    "state_population": "population", "statepopulation": "population",
     "excited_state_population": "pb", "minor_state_population": "pb",
     "delta_omega": "delta_omega", "deltaomega": "delta_omega", "dw": "delta_omega", "Δω": "delta_omega",
+    "ea": "ea", "e_a": "ea", "activation_energy": "ea", "delta_g": "delta_g", "deltag": "delta_g", "dg": "delta_g",
+    "delta_h": "delta_h", "deltah": "delta_h", "dh": "delta_h", "ddg": "delta_g", "delta_delta_g": "delta_g",
+    "occupancy": "occupancy", "alt_occupancy": "occupancy", "conformer_occupancy": "occupancy",
+    "e_fret": "e_fret", "efret": "e_fret", "fret_efficiency": "e_fret", "fretefficiency": "e_fret",
+    "deuterium_uptake": "deuterium_uptake", "deuteriumuptake": "deuterium_uptake", "hdx_uptake": "deuterium_uptake",
+    "protection_factor": "protection_factor", "protectionfactor": "protection_factor", "pf": "protection_factor",
+    "kd": "kd", "k_d": "kd", "ki": "ki", "k_i": "ki", "ic50": "ic50", "ec50": "ec50",
+    "rmsd": "rmsd", "rmsf": "rmsf", "distance": "distance", "tm": "tm", "t_m": "tm",
 }
 
-# Allowed unit dimensions per canonical quantity. Quantities not listed are not dimension-checked.
+# Allowed unit dimensions per canonical quantity. Unregistered quantities fail closed with UNREGISTERED_QUANTITY.
 QUANTITY_DIMENSIONS: dict[str, frozenset[str]] = {
-    **{q: frozenset({"rate"}) for q in ("r1", "r2", "r1rho", "rex", "kex", "kab", "kba", "kopen", "kclose", "kct")},
-    **{q: frozenset({"time"}) for q in ("t1", "t2", "t1rho", "tau_ex", "tau_e", "tau_m", "tau_c", "tau_s")},
+    **{q: frozenset({"rate"}) for q in ("r1", "r2", "r1rho", "rex", "kex", "kab", "kba", "kopen", "kclose", "kct", "koff")},
+    **{q: frozenset({"time"}) for q in ("t1", "t2", "t1rho", "tau_ex", "tau_e", "tau_m", "tau_c", "tau_s", "tau_a", "tau_b")},
     "noe": frozenset({"dimensionless"}),
-    **{q: frozenset({"dimensionless"}) for q in ("s2", "s2f", "s2s", "s2axis")},
-    **{q: frozenset({"fraction", "dimensionless"}) for q in ("pb", "pa", "pi", "population")},
+    "r2_r1": frozenset({"dimensionless"}),
+    **{q: frozenset({"dimensionless"}) for q in ("s2", "s2f", "s2s", "s2axis", "protection_factor")},
+    **{q: frozenset({"fraction", "dimensionless"}) for q in ("pb", "pa", "pi", "population", "occupancy", "e_fret", "deuterium_uptake")},
     "delta_omega": frozenset({"chemical_shift", "rate"}),
+    **{q: frozenset({"energy"}) for q in ("ea", "delta_g", "delta_h")},
+    **{q: frozenset({"concentration"}) for q in ("kd", "ki", "ic50", "ec50")},
+    **{q: frozenset({"length"}) for q in ("rmsd", "rmsf", "distance")},
+    "tm": frozenset({"temperature"}),
 }
 POPULATION_QUANTITIES = frozenset({"pb", "pa", "pi", "population"})
 FIELD_DEPENDENT_QUANTITIES = frozenset({"r1", "r2", "r1rho", "rex", "noe", "t1", "t2", "t1rho"})
@@ -216,11 +242,11 @@ def quantity_role(name: str | None, context: str = "") -> str:
 
 
 def check_quantity_unit(quantity: str | None, unit: str | None) -> str | None:
-    """Return an error code if the unit's physical dimension is impossible for the quantity, else None."""
+    """Return an error code if the quantity is unregistered or the unit's physical dimension is impossible, else None."""
     q = canonical_quantity(quantity)
     allowed = QUANTITY_DIMENSIONS.get(q)
     if not allowed:
-        return None
+        return "UNREGISTERED_QUANTITY"
     if not str(unit or "").strip() and "dimensionless" not in allowed:
         return "UNIT_MISSING"  # a rate, time or shift without a unit cannot be checked or compared
     dim = unit_dimension(unit)
@@ -677,6 +703,8 @@ class QualitativeObservation(_Strict):
     document_role: DocumentRole = "main_article"
     category: QualitativeCategory
     evidence_level: EvidenceLevel
+    method: str = ""
+    timescale_band: str = ""
     residues_raw: str = ""
     pdb_ids: list[str] = Field(default_factory=list)
     summary: str = Field(min_length=1)
@@ -746,6 +774,28 @@ class AlternateStatePDB(_Strict):
         if not re.fullmatch(r"[0-9][A-Za-z0-9]{3}", v.strip()):
             raise ValueError(f"not a PDB id: {v!r}")
         return v.strip().upper()
+
+    def verify_grounding(self, source_text: str) -> GroundingResult:
+        """Verify verbatim span grounding for a non-empty alternate-state quote."""
+        if not self.quote.strip():
+            return GroundingResult(row_id=f"{self.pdb_id}:{self.state_label}", ok=False, reasons=["QUOTE_MISSING"])
+        reasons: list[str] = []
+        start, end = self.char_start, self.char_end
+        if start is not None and end is not None:
+            if end > len(source_text) or source_text[start:end] != self.quote:
+                reasons.append("SPAN_MISMATCH")
+        else:
+            idx = source_text.find(self.quote)
+            if idx < 0:
+                reasons.append("QUOTE_NOT_VERBATIM")
+            else:
+                start, end = idx, idx + len(self.quote)
+                if source_text.find(self.quote, idx + 1) >= 0:
+                    reasons.append("AMBIGUOUS_SPAN_FIRST_OCCURRENCE_USED")
+        hard = [r for r in reasons if not r.startswith("AMBIGUOUS_SPAN")]
+        return GroundingResult(
+            row_id=f"{self.pdb_id}:{self.state_label}", ok=not hard, char_start=start, char_end=end, reasons=reasons
+        )
 
 
 class ComparisonOutcome(_Strict):
@@ -850,6 +900,25 @@ class PaperRecord(_Strict):
                 results.append(q.verify_grounding(src))
         return results
 
+    def verify_alternate_states_grounding(self, texts: dict[str, str]) -> list[GroundingResult]:
+        """Verify verbatim quote spans for alternate-state PDB entries across ingested main/SI texts."""
+        combined = "\n".join(v for v in texts.values() if v)
+        results = []
+        for st in self.alternate_states:
+            if not st.quote.strip():
+                results.append(GroundingResult(row_id=f"{st.pdb_id}:{st.state_label}", ok=False, reasons=["QUOTE_MISSING"]))
+                continue
+            matched = None
+            for src in texts.values():
+                if not src:
+                    continue
+                g = st.verify_grounding(src)
+                if g.ok:
+                    matched = g
+                    break
+            results.append(matched or st.verify_grounding(combined))
+        return results
+
     def figure_links(self) -> dict[str, tuple[FigureLinkStatus, str | None]]:
         return {m.row_id: resolve_figure_link(m.locator, self.figures) for m in self.measurements if parse_figure_locator(m.locator)}
 
@@ -878,10 +947,10 @@ def _rule_lines() -> list[str]:
         " `evidence_modality` = `si_table`.",
         "11. A value only shown in a figure is recorded with `evidence_modality` `figure_vector` or `figure_raster` and"
         " the exact figure/panel locator; never point a locator at a different figure.",
-        "12. Record non-numeric dynamics findings (dynamic regions, alternate states, cryptic pockets, no-dynamics"
-        " controls, suspected artefacts) in `qualitative_observations` with `category`, `evidence_level`"
-        " (`experimental` vs `author_interpretation` vs `simulation_or_prediction`), `sample_id`, `document_role`,"
-        " `locator`, and verbatim `quote`.",
+        "12. Record non-numeric dynamics findings (dynamic regions, alternate states, state populations, cryptic pockets,"
+        " no-dynamics controls, suspected artefacts) in `qualitative_observations` with `category`, `evidence_level`"
+        " (`experimental` vs `author_interpretation` vs `simulation_or_prediction`), `method`, `timescale_band`,"
+        " `sample_id`, `document_role`, `locator`, and verbatim `quote`.",
     ]
 
 

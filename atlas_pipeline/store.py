@@ -16,19 +16,22 @@ from .schema import ComparisonOutcome, PaperRecord
 
 DDL = """
 CREATE TABLE papers (entry TEXT, doi TEXT, title TEXT, stance TEXT, notes TEXT, n_samples INTEGER, n_measurements INTEGER,
-                     n_primary_measurements INTEGER, n_qualitative INTEGER, PRIMARY KEY (entry, doi));
+                     n_primary_measurements INTEGER, n_qualitative INTEGER, n_alternate_states INTEGER, PRIMARY KEY (entry, doi));
 CREATE TABLE samples (entry TEXT, doi TEXT, sample_id TEXT, uniprot_accession TEXT, isoform_version TEXT, construct_label TEXT,
                       species_relation TEXT, same_as_deposit TEXT, ligand_state TEXT, temperature_raw TEXT, temperature_k REAL,
                       ph TEXT, buffer TEXT, field_mhz_raw TEXT, PRIMARY KEY (entry, doi, sample_id));
 CREATE TABLE measurements (entry TEXT, doi TEXT, row_id TEXT, sample_id TEXT, quantity TEXT, quantity_canonical TEXT, value_raw TEXT,
-                           value_num REAL, unit_raw TEXT, unit_canonical TEXT, residues_raw TEXT, source_role TEXT,
-                           evidence_modality TEXT, document_role TEXT, locator TEXT, quote TEXT, char_start INTEGER,
-                           char_end INTEGER, grounding_ok INTEGER, grounding_reasons TEXT, figure_link_status TEXT,
-                           figure_id TEXT, PRIMARY KEY (entry, doi, row_id));
+                           value_num REAL, unit_raw TEXT, unit_canonical TEXT, uncertainty_raw TEXT, residues_raw TEXT, method TEXT,
+                           measured_entity TEXT, stance TEXT, source_role TEXT, evidence_modality TEXT, document_role TEXT,
+                           locator TEXT, quote TEXT, char_start INTEGER, char_end INTEGER, grounding_ok INTEGER,
+                           grounding_reasons TEXT, figure_link_status TEXT, figure_id TEXT, PRIMARY KEY (entry, doi, row_id));
 CREATE TABLE qualitative_observations (entry TEXT, doi TEXT, obs_id TEXT, sample_id TEXT, document_role TEXT, category TEXT,
-                                       evidence_level TEXT, residues_raw TEXT, pdb_ids TEXT, summary TEXT, locator TEXT, quote TEXT,
-                                       char_start INTEGER, char_end INTEGER, grounding_ok INTEGER, grounding_reasons TEXT,
-                                       PRIMARY KEY (entry, doi, obs_id));
+                                       evidence_level TEXT, method TEXT, timescale_band TEXT, residues_raw TEXT, pdb_ids TEXT,
+                                       summary TEXT, locator TEXT, quote TEXT, char_start INTEGER, char_end INTEGER,
+                                       grounding_ok INTEGER, grounding_reasons TEXT, PRIMARY KEY (entry, doi, obs_id));
+CREATE TABLE alternate_states (entry TEXT, doi TEXT, pdb_id TEXT, state_label TEXT, relation TEXT, ligand TEXT, source_role TEXT,
+                               quote TEXT, char_start INTEGER, char_end INTEGER, grounding_ok INTEGER, grounding_reasons TEXT,
+                               PRIMARY KEY (entry, doi, pdb_id, state_label));
 CREATE TABLE figures (entry TEXT, doi TEXT, figure_id TEXT, source_pdf TEXT, document_role TEXT, page_index INTEGER, bbox TEXT,
                       caption_label TEXT, classification TEXT, png_path TEXT, redistribution_permission TEXT, license_scope TEXT,
                       PRIMARY KEY (entry, doi, figure_id));
@@ -46,14 +49,15 @@ class StoreError(RuntimeError):
 def _paper_rows(rec: PaperRecord, texts: dict[str, str] | None) -> dict[str, list[tuple]]:
     grounding = {g.row_id: g for g in rec.verify_grounding(texts)} if texts is not None else {}
     qual_grounding = {g.row_id: g for g in rec.verify_qualitative_grounding(texts)} if texts is not None else {}
+    alt_grounding = {g.row_id: g for g in rec.verify_alternate_states_grounding(texts)} if texts is not None else {}
     links = rec.figure_links()
     out: dict[str, list[tuple]] = {
-        "papers": [], "samples": [], "measurements": [], "qualitative_observations": [], "figures": [],
+        "papers": [], "samples": [], "measurements": [], "qualitative_observations": [], "alternate_states": [], "figures": [],
     }
     primary = rec.primary_measurements()
     out["papers"].append((
         rec.entry, rec.doi, rec.title, rec.stance or "", rec.notes, len(rec.samples),
-        len(rec.measurements), len(primary), len(rec.qualitative_observations),
+        len(rec.measurements), len(primary), len(rec.qualitative_observations), len(rec.alternate_states),
     ))
     for s in rec.samples:
         out["samples"].append((
@@ -66,16 +70,24 @@ def _paper_rows(rec: PaperRecord, texts: dict[str, str] | None) -> dict[str, lis
         link_status, fig_id = links.get(m.row_id, ("", None))
         out["measurements"].append((
             rec.entry, rec.doi, m.row_id, m.sample_id, m.quantity, m.quantity_canonical, m.value_raw, m.value_num, m.unit_raw,
-            m.unit_canonical, m.residues_raw, m.source_role, m.evidence_modality, m.document_role, m.locator, m.quote,
-            g.char_start if g else m.char_start, g.char_end if g else m.char_end, None if g is None else int(g.ok),
-            ";".join(g.reasons) if g else "NOT_CHECKED", link_status, fig_id or ""))
+            m.unit_canonical, m.uncertainty_raw, m.residues_raw, m.method, m.measured_entity, m.stance or "", m.source_role,
+            m.evidence_modality, m.document_role, m.locator, m.quote, g.char_start if g else m.char_start,
+            g.char_end if g else m.char_end, None if g is None else int(g.ok), ";".join(g.reasons) if g else "NOT_CHECKED",
+            link_status, fig_id or ""))
     for q in rec.qualitative_observations:
         qg = qual_grounding.get(q.obs_id)
         out["qualitative_observations"].append((
-            rec.entry, rec.doi, q.obs_id, q.sample_id, q.document_role, q.category, q.evidence_level, q.residues_raw,
-            json.dumps(q.pdb_ids), q.summary, q.locator, q.quote,
+            rec.entry, rec.doi, q.obs_id, q.sample_id, q.document_role, q.category, q.evidence_level, q.method,
+            q.timescale_band, q.residues_raw, json.dumps(q.pdb_ids), q.summary, q.locator, q.quote,
             qg.char_start if qg else q.char_start, qg.char_end if qg else q.char_end,
             None if qg is None else int(qg.ok), ";".join(qg.reasons) if qg else "NOT_CHECKED",
+        ))
+    for st in rec.alternate_states:
+        ag = alt_grounding.get(f"{st.pdb_id}:{st.state_label}")
+        out["alternate_states"].append((
+            rec.entry, rec.doi, st.pdb_id, st.state_label, st.relation, st.ligand, st.source_role, st.quote,
+            ag.char_start if ag else st.char_start, ag.char_end if ag else st.char_end,
+            None if ag is None else int(ag.ok), ";".join(ag.reasons) if ag else "NOT_CHECKED",
         ))
     for f in rec.figures:
         out["figures"].append((rec.entry, rec.doi, f.figure_id, f.source_pdf, f.document_role, f.page_index, json.dumps(list(f.bbox)),
@@ -89,7 +101,8 @@ def write_store(db_path: Path | str, records: Iterable[PaperRecord], texts_by_do
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tables: dict[str, list[tuple]] = {
-        "papers": [], "samples": [], "measurements": [], "qualitative_observations": [], "figures": [], "comparisons": [],
+        "papers": [], "samples": [], "measurements": [], "qualitative_observations": [],
+        "alternate_states": [], "figures": [], "comparisons": [],
     }
     for rec in records:
         for name, rows in _paper_rows(rec, (texts_by_doi or {}).get(rec.doi)).items():

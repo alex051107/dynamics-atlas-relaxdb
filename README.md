@@ -55,9 +55,10 @@ stateDiagram-v2
 ## Start here
 
 1. **[`PROPOSED_RULES_20261126.md`](PROPOSED_RULES_20261126.md)** (2 minutes for Gina). Three concrete pilot cases (`AQADK`, `Plexin-B1`, `TEM-1 vs BRD4`) with verbatim quotes and proposed default rules. Reply `keep`, `re-scope`, or `insufficient` per case.
-2. **[`ANTHROPIC_HANDOFF.md`](ANTHROPIC_HANDOFF.md)** (draft spec for Batch 1). Points to [`atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md`](atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md) as the single rule source, defines sample-level `uniprot_accession` and record-level `document_role`, and links [`data/batch1_open_proteins_draft.json`](data/batch1_open_proteins_draft.json) (`12` open non-pilot proteins).
-3. **[`atlas_pipeline/`](atlas_pipeline/)** (canonical Python contract and QC harness). Pydantic v2 schema (`SampleSpec`, `MeasurementRow`, `QualitativeObservation`, `PaperRecord`), verbatim grounding, physical unit checks, 5-slot condition comparator, vector plot digitization, and SQLite persistence. Run self-contained public tests via `python3 tests/test_atlas_pipeline_public.py`.
-4. **[`REVIEW_GUIDE.md`](REVIEW_GUIDE.md)** and **[`atlas/ATLAS_131.md`](atlas/ATLAS_131.md)**. Full 15-minute deep review path (`Ets-1` walkthrough, `4` case studies, and `131` open protein pages).
+2. **[`atlas/relaxdb_vs_literature_showcase.md`](atlas/relaxdb_vs_literature_showcase.md)** (1-page side-by-side showcase). Compares curated RelaxDB exchange labels against verbatim literature quotes across `7` open proteins using `AGREE`, `EXPLAINED-DIVERGENCE`, and `ABSTAIN` (never misleading raw percentages).
+3. **[`ANTHROPIC_HANDOFF.md`](ANTHROPIC_HANDOFF.md)** (output contract, live-verified Batch 1 list, and `qc-batch` acceptance kit). Separates Gina's core scientific prompt from our JSON output schema and deterministic `qc-batch` scorecard (`data/batch1_open_proteins_draft.json`, `12` live UniProt-verified open proteins).
+4. **[`atlas_pipeline/`](atlas_pipeline/)** (canonical Python contract, lossless SQLite store, and `qc-batch` harness). Fail-closed multimodal quantity registry, verbatim grounding across multi-SI files, physical unit checks, 5-slot condition comparator, and batch scorecard (`python3 tests/test_atlas_pipeline_public.py`, `9 / 9` pass).
+5. **[`REVIEW_GUIDE.md`](REVIEW_GUIDE.md)** and **[`atlas/ATLAS_131.md`](atlas/ATLAS_131.md)**. Full 15-minute deep review path (`Ets-1` walkthrough, `4` case studies, and `131` open protein pages).
 
 ---
 
@@ -91,8 +92,9 @@ Our pipeline combines per-paper gold keys (Bindwell pattern), verbatim quote pro
 | Path | Contents | Status |
 |---|---|---|
 | [`PROPOSED_RULES_20261126.md`](PROPOSED_RULES_20261126.md) | 2-minute 3-rule sign-off (`AQADK`, `Plexin-B1`, `TEM-1 vs BRD4`) | Proposed (awaiting Gina) |
-| [`ANTHROPIC_HANDOFF.md`](ANTHROPIC_HANDOFF.md) & [`data/batch1_open_proteins_draft.json`](data/batch1_open_proteins_draft.json) | Draft Batch 1 JSON contract, QC gate, and `12`-protein open sample | Draft |
-| [`atlas_pipeline/`](atlas_pipeline/) & [`tests/test_atlas_pipeline_public.py`](tests/test_atlas_pipeline_public.py) | Canonical Python extraction contract, prompt (`ACTIVE_EXTRACTION_PROMPT.md`), and public tests | Active (`6 / 6` public tests pass) |
+| [`atlas/relaxdb_vs_literature_showcase.md`](atlas/relaxdb_vs_literature_showcase.md) | 1-page curated RelaxDB labels vs verbatim literature quotes (`7` open proteins) | Built (`1 Dec 2026`) |
+| [`ANTHROPIC_HANDOFF.md`](ANTHROPIC_HANDOFF.md) & [`data/batch1_open_proteins_draft.json`](data/batch1_open_proteins_draft.json) | Batch 1 output contract, `qc-batch` runner, and `12` live UniProt-verified open proteins | Verified (`1 Dec 2026`) |
+| [`atlas_pipeline/`](atlas_pipeline/) & [`tests/test_atlas_pipeline_public.py`](tests/test_atlas_pipeline_public.py) | Canonical Python extraction contract, fail-closed `qc-batch` kit, and public tests | Active (`9 / 9` public tests pass) |
 | [`REVIEW_GUIDE.md`](REVIEW_GUIDE.md) & [`atlas/walkthrough_ets1.md`](atlas/walkthrough_ets1.md) | 15-minute deep review checklist and single-paper `Ets-1` walkthrough | Current review draft |
 | [`atlas/ATLAS_131.md`](atlas/ATLAS_131.md) & `atlas/all_proteins/` | `131` open protein pages (`4` case studies in [`atlas/v3_previews/`](atlas/v3_previews/README.md)) | Current review draft |
 | [`methods/`](methods/how_it_is_built.md) | Architecture, audit bug log, quality notes, TLC statechart, and `check_review_consistency.py` | Updated (`26 Nov 2026`) |

@@ -697,10 +697,13 @@ def cmd_e2e(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="atlas_pipeline")
-    ap.add_argument("command", choices=["ingest", "figures", "validate", "extract", "compare", "cards", "e2e"])
+    ap.add_argument("command", choices=["ingest", "figures", "validate", "extract", "compare", "cards", "e2e", "qc-batch"])
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT)
     ap.add_argument("--all-10", action="store_true", help="Use LIVE_SPECS_10 covering all 10/10 open RelaxDB-CPMG proteins")
     ap.add_argument("--record", type=Path, default=None, help="PaperRecord JSON to validate (validate command)")
+    ap.add_argument("--manifest", type=Path, default=None, help="Batch manifest JSON (qc-batch command)")
+    ap.add_argument("--returns", type=Path, default=None, help="Returned JSONL or JSON directory (qc-batch command)")
+    ap.add_argument("--texts-dir", type=Path, default=None, help="Directory containing source paper texts (qc-batch command)")
     ap.add_argument("--docling", action="store_true", help="Enable Docling table extraction on all PDFs")
     ap.add_argument("--no-docling-si", action="store_true", help="Disable Docling table extraction on SI PDFs during extract")
     ap.add_argument("--backend", default="auto", choices=["auto", "anthropic_sdk", "claude_cli", "swarm_agent_direct"])
@@ -734,6 +737,11 @@ def main(argv: list[str] | None = None) -> int:
         res = {"summary": r["summary"], "benchmark_summary": r["benchmark_summary"]}
     elif args.command == "cards":
         res = {k: v for k, v in cmd_cards(out, specs=specs).items()}
+    elif args.command == "qc-batch":
+        from .batch_qc import run_batch_qc
+        if args.manifest is None or args.returns is None:
+            ap.error("qc-batch requires --manifest and --returns")
+        res = run_batch_qc(args.manifest, args.returns, out, texts_dir=args.texts_dir)
     else:
         res = cmd_e2e(
             out,

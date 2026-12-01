@@ -1,22 +1,20 @@
-# Draft Extraction & QC Handoff for Anthropic Batch 1
+# Extraction Contract, Batch 1 Roster, and Acceptance QC Kit for Anthropic
 
-> **Status: DRAFT (awaiting expert sign-off on core prompt).** Gina owns the finalized scientific prompt. This page defines the expected return structure, single canonical rule source, Batch 1 open-protein input list, and deterministic QC checks we run on returned records before scaling toward the broader candidate list.
+> **Role split (updated 1 December 2026).** Gina owns the finalized scientific extraction prompt and curation decisions. This repository owns the **output JSON contract**, the **live-verified 12-protein Batch 1 list**, and the **deterministic Acceptance & Calibration QC runner (`qc-batch`)** that scores output from any prompt (Gina's core prompt included) before scaling toward the ~`8,000`-protein candidate list.
 
 ## 1. Scope for Batch 1
 
-- **Input list:** [`data/batch1_open_proteins_draft.json`](data/batch1_open_proteins_draft.json) (`12` stratified open proteins not used for prompt tuning: `4` rate/population entries, `4` Rex-only entries, `4` qualitative-region entries). UniProt strings carried from RelaxDB are tagged `from_relaxdb_unverified_sequence` until sequence-checked.
-- **Target content:** Capture both quantitative dynamics measurements and qualitative descriptions (dynamic regions, alternate states, cryptic or transient pockets, no-dynamics controls, suspected artefacts) with verbatim supporting quotes and exact document locators.
-- **Scale gate:** Evaluate Batch 1 with deterministic QC and expert spot checks before scaling toward larger candidate sets.
+- **Input list:** [`data/batch1_open_proteins_draft.json`](data/batch1_open_proteins_draft.json) (`12` stratified open proteins verified on 1 December 2026 against live UniProt/BMRB sequences, zero overlap with `pilot_seeds.json`, `states.csv`, Release `0.1` pages, or `PROPOSED_RULES_20261126.md`, and PMC OA / S3 full-text availability). Includes quantitative NMR (`17881`, `7432`, `26513`), non-NMR IR/EPR/fluorescence (`17881`, `26513`), an active-site open/closed loop-pocket probe (`ATS`), `Rex`-only (`ATFKR`, `IL4`, `GPIIA`, `11080`), and qualitative/HDX entries (`17018`, `18758`, `19153`, `19189`).
+- **Target content:** Capture both quantitative dynamics measurements and qualitative descriptions (dynamic regions, alternate states, state populations, cryptic or transient pockets, no-dynamics controls, suspected artefacts) with verbatim supporting quotes, experimental `method`, `timescale_band`, and exact document locators.
+- **Scale gate:** Run returned Batch 1 JSON through `qc-batch` and complete Gina's spot-check and cost review before scaling toward larger candidate sets.
 
-## 2. Single Canonical Rule Source
+## 2. Output Contract and Single Prompt Reference
 
-Do not maintain a parallel copy of prompt rules here. Every extraction rule and proposed boundary default lives in one file generated from [`atlas_pipeline/schema.py`](atlas_pipeline/schema.py):
-
-- **[`atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md`](atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md)** (currently marked `STATUS: PROPOSED 2026-11-26, default strict-abstain` until [`PROPOSED_RULES_20261126.md`](PROPOSED_RULES_20261126.md) is finalized).
+Gina's core prompt carries the scientific instructions. [`atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md`](atlas_pipeline/ACTIVE_EXTRACTION_PROMPT.md) (generated from [`atlas_pipeline/schema.py`](atlas_pipeline/schema.py)) defines the exact JSON output schema and deterministic validation rules her prompt's output must satisfy, plus the three proposed default boundary rules (`STATUS: PROPOSED 2026-11-26, default strict-abstain` until [`PROPOSED_RULES_20261126.md`](PROPOSED_RULES_20261126.md) is finalized).
 
 ## 3. Expected Return JSON Shape (per paper)
 
-One paper often studies several constructs or homologs and spans both main text and Supplementary Information. UniProt identity therefore belongs on each sample, and `document_role` belongs on each measurement or observation record.
+One paper often studies several constructs or homologs and spans both main text and Supplementary Information. UniProt identity therefore belongs on each sample, and `document_role` belongs on each measurement or observation record. Every qualitative observation also carries `method` and `timescale_band` so fast ps-ns motion, bound states, and simulations are never mis-scored against apo slow-exchange labels (see [`atlas/relaxdb_vs_literature_showcase.md`](atlas/relaxdb_vs_literature_showcase.md)).
 
 ```json
 {
@@ -27,8 +25,8 @@ One paper often studies several constructs or homologs and spans both main text 
   "samples": [
     {
       "sample_id": "S1",
-      "uniprot_accession": "P62157 (or null when absent; never 'x')",
-      "isoform_version": "P62157-1 (or null)",
+      "uniprot_accession": "P0DP23 (or null when absent; never 'x')",
+      "isoform_version": "P0DP23-1 (or null)",
       "construct_label": "WT full-length",
       "species_relation": "target | same_protein_other_construct | homolog | unknown",
       "same_as_deposit": "yes | no | unclear",
@@ -45,7 +43,7 @@ One paper often studies several constructs or homologs and spans both main text 
       "row_id": "M1",
       "sample_id": "S1",
       "document_role": "main_article | supplement_si",
-      "quantity": "kex | pB | Rex | R1 | R2 | NOE | S2 | delta_omega | ...",
+      "quantity": "kex | pB | Rex | R1 | R2 | NOE | S2 | delta_omega | occupancy | e_fret | deuterium_uptake | protection_factor | ...",
       "value_raw": "98",
       "unit_raw": "s^-1",
       "uncertainty_raw": "6",
@@ -63,8 +61,10 @@ One paper often studies several constructs or homologs and spans both main text 
       "obs_id": "Q1",
       "sample_id": "S1",
       "document_role": "main_article | supplement_si",
-      "category": "dynamic_region | alternate_state | cryptic_pocket | no_dynamics_in_window | artefact_suspected",
+      "category": "dynamic_region | alternate_state | state_population | cryptic_pocket | no_dynamics_in_window | artefact_suspected",
       "evidence_level": "experimental | author_interpretation | simulation_or_prediction",
+      "method": "15N CEST",
+      "timescale_band": "ms",
       "residues_raw": "L169, N170, G236",
       "pdb_ids": ["1BTL"],
       "summary": "Short factual summary of the reported behavior",
@@ -85,11 +85,21 @@ One paper often studies several constructs or homologs and spans both main text 
 }
 ```
 
-## 4. Deterministic QC We Run on Returned Records
+## 4. One-Command Deterministic Acceptance QC (`qc-batch`)
 
-Every returned JSON passes through [`atlas_pipeline/`](atlas_pipeline/) before entering review cards or SQLite:
+Run returned Anthropic Batch API JSONL (or per-request JSON files) through the manifest-bound importer before expert review or scaling:
 
-1. **Identity and text grounding.** Verify front-matter paper identity, exact substring quote spans in `main_article` or `supplement_si`, and signed numeric token containment for every quantitative row.
-2. **Physical unit and entity rules.** Reject spectrometer frequencies (`MHz`) used as `NOE` or rate units, reject time units on `S2` or rates, reject contradictory deposit flags, and block oligomer/dimer fractions from conformational `pB`.
-3. **Sample-condition attribution.** Score five attribution slots (construct, ligand/ion state, temperature, quantity role, and numeric value) and flag residue-numbering offsets before comparing across studies.
-4. **Separate metric reporting.** Report candidate coverage, full-text availability, verbatim grounding rate, five-slot attribution accuracy, wall time, and expert review cost separately. Report recall only when an independent ground-truth denominator exists.
+```bash
+python3 -m atlas_pipeline.cli qc-batch \
+  --manifest batch1_manifest.json \
+  --returns anthropic_returns.jsonl \
+  --texts-dir source_texts/ \
+  --out batch1_qc_out/
+```
+
+The runner outputs a lossless SQLite database (`atlas_batch.sqlite`, retaining `method`, `uncertainty_raw`, `measured_entity`, `qualitative_observations`, and `alternate_states`) plus `scorecard.json` and `scorecard.md`:
+
+1. **Fail-closed envelope and identity checks.** Reconciles every `request_id` (`OK`, `MISSING`, `DUPLICATE`, `ERROR_ENVELOPE`, `IDENTITY_MISMATCH`, `SCHEMA_REJECTED`, `UNEXPECTED_RETURN`) so failed or mismatched returns never become empty success.
+2. **Multi-SI verbatim grounding.** Merges multiple supplementary files per DOI without overwriting and verifies exact substring spans across measurements, qualitative observations, and alternate-state PDB quotes.
+3. **Fail-closed quantity, unit, and entity rules.** Quarantines unregistered quantities, impossible physical unit dimensions (across NMR, X-ray occupancy, smFRET, HDX, and concentration units), invalid source roles, missing qualitative evidence levels, and oligomer fractions mislabeled as conformational `pB`.
+4. **Separate metric reporting.** Reports candidates expected, papers requested/returned, full-text availability, grounded vs quarantined counts by record type, provider token usage, cost, wall time, and expert review minutes separately (`null` when absent, never `0`). Recall is reported only when an independent ground-truth denominator exists.

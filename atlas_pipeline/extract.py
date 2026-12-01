@@ -91,13 +91,49 @@ class _RawSample(BaseModel):
     quote: str = ""
 
 
+class PayloadEnvelopeError(ValueError):
+    """Raised when a raw return payload is an error envelope or lacks extraction structure."""
+
+
+class PayloadIdentityError(ValueError):
+    """Raised when a raw return payload declares a different entry or DOI than expected."""
+
+
+def _normalize_doi(raw: str) -> str:
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", raw.strip(), flags=re.I).lower()
+
+
+def _check_raw_payload_envelope_and_identity(raw_dict: dict[str, Any], expected_entry: str, expected_doi: str) -> None:
+    if not isinstance(raw_dict, dict):
+        raise PayloadEnvelopeError("payload is not a JSON object")
+    if raw_dict.get("error") not in (None, "", False, {}, []):
+        raise PayloadEnvelopeError(f"error envelope returned: {raw_dict.get('error')!r}")
+    status_val = str(raw_dict.get("status") or "").strip().lower()
+    if status_val in {"error", "failed", "errored", "timeout", "truncated", "aborted"}:
+        raise PayloadEnvelopeError(f"failed envelope status: {status_val!r}")
+    content_keys = {"stance", "samples", "measurements", "qualitative_observations", "alternate_states"}
+    if not (content_keys & set(raw_dict.keys())):
+        raise PayloadEnvelopeError(f"payload missing extraction keys (found: {sorted(raw_dict.keys())[:8]})")
+    if raw_dict.get("entry") not in (None, ""):
+        got_entry = str(raw_dict["entry"]).strip().upper()
+        if got_entry != expected_entry.strip().upper():
+            raise PayloadIdentityError(f"payload entry {got_entry!r} does not match expected {expected_entry!r}")
+    if raw_dict.get("doi") not in (None, ""):
+        got_doi = _normalize_doi(str(raw_dict["doi"]))
+        exp_doi = _normalize_doi(expected_doi)
+        if got_doi != exp_doi:
+            raise PayloadIdentityError(f"payload doi {got_doi!r} does not match expected {exp_doi!r}")
+
+
 class _RawQualitativeObservation(BaseModel):
     """Permissive wire schema for non-numeric qualitative observations (regions, states, cryptic pockets)."""
     obs_id: str = ""
     sample_id: str = "S1"
     document_role: str = "main_article"
     category: str = "dynamic_region"
-    evidence_level: str = "experimental"
+    evidence_level: str = ""
+    method: str = ""
+    timescale_band: str = ""
     residues_raw: str = ""
     pdb_ids: list[str] = Field(default_factory=list)
     summary: str
@@ -371,7 +407,7 @@ def _validate_and_ground(
             "uncertainty_raw": m.uncertainty_raw,
             "residues_raw": m.residues_raw,
             "method": m.method,
-            "source_role": m.source_role if m.source_role in _VALID_SOURCE_ROLES else "this_study",
+            "source_role": m.source_role if m.source_role.strip() else "uncertain",
             "evidence_modality": m.evidence_modality if m.evidence_modality in _VALID_MODALITIES else "text",
             "measured_entity": _ENTITY_ALIASES.get(m.measured_entity, "unknown"),
             "document_role": doc_role if doc_role in _VALID_DOC_ROLES else "main_article",
@@ -424,6 +460,8 @@ def _validate_and_ground(
             "document_role": doc_role if doc_role in _VALID_DOC_ROLES else "main_article",
             "category": q.category,
             "evidence_level": q.evidence_level,
+            "method": q.method,
+            "timescale_band": q.timescale_band,
             "residues_raw": q.residues_raw,
             "pdb_ids": q.pdb_ids,
             "summary": q.summary,
@@ -459,16 +497,28 @@ def _validate_and_ground(
                 st_d.pop(alias)
         if st_d.get("quote"):
             _r, st_cs, st_ce, st_q = _locate_quote_in_texts(str(st_d["quote"]), next(iter(texts), "main_article"), texts)
-            if st_cs is not None and st_ce is not None:
-                st_d["quote"] = st_q
-                st_d["char_start"] = st_cs
-                st_d["char_end"] = st_ce
+            if st_cs is None or st_ce is None:
+                rejected_rows.append({
+                    "kind": "alternate_state",
+                    "row_id": f"{st_d.get('pdb_id', '')}:{st_d.get('state_label', '')}",
+                    "reason": "QUOTE_NOT_VERBATIM",
+                    "quote": str(st_d["quote"])[:160],
+                })
+                continue
+            st_d["quote"] = st_q
+            st_d["char_start"] = st_cs
+            st_d["char_end"] = st_ce
         cleaned_st = {k: v for k, v in st_d.items() if k in alt_fields}
-        if cleaned_st.get("source_role") not in _VALID_SOURCE_ROLES:
-            cleaned_st["source_role"] = "this_study"
+        if not str(cleaned_st.get("source_role") or "").strip():
+            cleaned_st["source_role"] = "uncertain"
         try:
             obj = AlternateStatePDB.model_validate(cleaned_st)
-        except (ValidationError, ValueError):
+        except (ValidationError, ValueError) as exc:
+            rejected_rows.append({
+                "kind": "alternate_state",
+                "row_id": f"{st_d.get('pdb_id', '')}:{st_d.get('state_label', '')}",
+                "reason": _short_validation_reason(exc),
+            })
             continue
         key = (obj.pdb_id, obj.state_label)
         if key not in seen_states:
@@ -578,8 +628,11 @@ def load_and_ground_payload(
     """
     t0 = time.time()
     if isinstance(raw_payload, (Path, str)):
-        raw_obj = _RawExtractionPayload.model_validate_json(Path(raw_payload).read_text(encoding="utf-8"))
+        parsed = json.loads(Path(raw_payload).read_text(encoding="utf-8"))
+        _check_raw_payload_envelope_and_identity(parsed, entry, doi)
+        raw_obj = _RawExtractionPayload.model_validate(parsed)
     elif isinstance(raw_payload, dict):
+        _check_raw_payload_envelope_and_identity(raw_payload, entry, doi)
         raw_obj = _RawExtractionPayload.model_validate(raw_payload)
     else:
         raw_obj = raw_payload

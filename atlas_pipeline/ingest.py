@@ -75,7 +75,7 @@ class CaptionRef(_M):
 class IngestedDocument(_M):
     doc_id: str
     path: str
-    format: Literal["jats_xml", "pdf", "xlsx"]
+    format: Literal["jats_xml", "pdf", "xlsx", "text", "composite"]
     reader: str
     document_role: DocumentRole
     doi: str = ""
